@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { DeliveredMessage, Env, StoredQuestion } from '../types.js';
+import { mayAnswer } from '../lib/answerers.js';
 import { secretsMatch } from '../lib/secret.js';
 import { sendAlreadyDecided, sendAnswerConfirmation } from '../lib/telegram.js';
 
@@ -9,9 +10,11 @@ interface TelegramUpdate {
   callback_query?: {
     id: string;
     data: string;
+    from?: { id: number };
     message?: { chat: { id: number } };
   };
   message?: {
+    from?: { id: number };
     chat: { id: number };
     text?: string;
     reply_to_message?: { message_id: number };
@@ -42,40 +45,55 @@ app.post('/', async (c) => {
       return c.json({ ok: true });
     }
 
+    // An answer counts only from an allow-listed user, in an allow-listed chat
+    // the question was sent to. Anything else is dropped without a trace: no
+    // acknowledgement, no pending state, no stored answer.
+    const chatId = update.callback_query.message?.chat.id;
+    if (!mayAnswer(c.env, update.callback_query.from?.id, chatId)) {
+      return c.json({ ok: true });
+    }
+    const raw = await c.env.QUESTIONS.get(`q:${questionId}`);
+    if (!raw) return c.json({ ok: true });
+    const question: StoredQuestion = JSON.parse(raw);
+    if (!wasSentTo(c.env, question, String(chatId))) {
+      return c.json({ ok: true });
+    }
+
     // Acknowledge the callback to remove loading indicator
     await answerCallback(c.env, callbackId);
 
     if (selection === 'freetext') {
-      // Store that we're waiting for free text — user's next message is the answer
-      await c.env.QUESTIONS.put(`pending:${update.callback_query.message?.chat.id}`, questionId, {
+      // Store that we're waiting for free text — this user's next message in this chat is the answer
+      await c.env.QUESTIONS.put(`pending:${chatId}`, questionId, {
         expirationTtl: 600,
       });
       return c.json({ ok: true });
     }
 
     // Resolve option index to answer text
-    const raw = await c.env.QUESTIONS.get(`q:${questionId}`);
-    if (!raw) return c.json({ ok: true });
-
-    const question: StoredQuestion = JSON.parse(raw);
     const optionIndex = parseInt(selection, 10);
     const answer = question.options[optionIndex] ?? selection;
-    const chatId = update.callback_query.message?.chat.id;
 
-    await recordAnswer(c.env, question, answer, chatId === undefined ? undefined : String(chatId));
+    await recordAnswer(c.env, question, answer, String(chatId));
     return c.json({ ok: true });
   }
 
   // Handle free text reply
   if (update.message?.text) {
     const chatId = update.message.chat.id;
+    // A message from anyone else leaves the pending question waiting for its answerer.
+    if (!mayAnswer(c.env, update.message.from?.id, chatId)) {
+      return c.json({ ok: true });
+    }
     const pendingQuestionId = await c.env.QUESTIONS.get(`pending:${chatId}`);
 
     if (pendingQuestionId) {
       const raw = await c.env.QUESTIONS.get(`q:${pendingQuestionId}`);
       if (raw) {
         const question: StoredQuestion = JSON.parse(raw);
-        await recordAnswer(c.env, question, update.message.text, String(chatId));
+        if (wasSentTo(c.env, question, String(chatId))) {
+          await recordAnswer(c.env, question, update.message.text, String(chatId));
+        }
       }
       await c.env.QUESTIONS.delete(`pending:${chatId}`);
     }
@@ -83,6 +101,11 @@ app.post('/', async (c) => {
 
   return c.json({ ok: true });
 });
+
+/** Whether the question was delivered to this chat. */
+function wasSentTo(env: Env, question: StoredQuestion, chatId: string): boolean {
+  return deliveredMessages(env, question).some((m) => m.chatId === chatId);
+}
 
 /**
  * Record the first answer to a question and confirm it in every chat the

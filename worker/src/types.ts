@@ -9,6 +9,16 @@ export interface Env {
    * `recipients` may only name ids listed here.
    */
   TELEGRAM_RECIPIENTS?: string;
+  /**
+   * Who may answer a question: Telegram user ids, comma-separated. Set as a
+   * secret. Unset or empty, no answer is accepted.
+   */
+  ALLOWED_TELEGRAM_USER_IDS?: string;
+  /**
+   * Where an answer may come from: Telegram chat ids, comma-separated. Set as
+   * a secret. Unset or empty, no answer is accepted.
+   */
+  ALLOWED_TELEGRAM_CHAT_IDS?: string;
   BRIDGE_SECRET: string;
   /**
    * The `secret_token` given to Telegram's setWebhook. Required: the webhook

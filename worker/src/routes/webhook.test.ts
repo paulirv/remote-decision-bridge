@@ -13,6 +13,8 @@ const ENV = {
   TELEGRAM_CHAT_ID: '12345',
   BRIDGE_SECRET: 'test-secret',
   WEBHOOK_SECRET: 'hook-secret',
+  ALLOWED_TELEGRAM_USER_IDS: '777',
+  ALLOWED_TELEGRAM_CHAT_IDS: '12345',
 };
 
 const WEBHOOK_HEADERS = {
@@ -51,6 +53,7 @@ describe('POST /webhook/telegram — button taps', () => {
           callback_query: {
             id: 'cb1',
             data: 'q1:1',
+            from: { id: 777 },
             message: { chat: { id: 12345 } },
           },
         }),
@@ -72,6 +75,8 @@ describe('POST /webhook/telegram — button taps', () => {
   });
 
   it('sets pending state for freetext selection', async () => {
+    mockKV.get.mockResolvedValue(storedQuestion);
+
     const res = await app.request(
       '/webhook/telegram',
       {
@@ -81,6 +86,7 @@ describe('POST /webhook/telegram — button taps', () => {
           callback_query: {
             id: 'cb2',
             data: 'q1:freetext',
+            from: { id: 777 },
             message: { chat: { id: 12345 } },
           },
         }),
@@ -104,6 +110,7 @@ describe('POST /webhook/telegram — button taps', () => {
           callback_query: {
             id: 'cb3',
             data: 'q1:0',
+            from: { id: 777 },
             message: { chat: { id: 12345 } },
           },
         }),
@@ -137,6 +144,7 @@ describe('POST /webhook/telegram — free text replies', () => {
         headers: WEBHOOK_HEADERS,
         body: JSON.stringify({
           message: {
+            from: { id: 777 },
             chat: { id: 12345 },
             text: 'Use option C instead',
           },
@@ -167,6 +175,7 @@ describe('POST /webhook/telegram — free text replies', () => {
         headers: WEBHOOK_HEADERS,
         body: JSON.stringify({
           message: {
+            from: { id: 777 },
             chat: { id: 12345 },
             text: 'Random message',
           },
@@ -182,7 +191,7 @@ describe('POST /webhook/telegram — free text replies', () => {
 
 describe('POST /webhook/telegram — origin check', () => {
   const tap = JSON.stringify({
-    callback_query: { id: 'cb9', data: 'q1:1', message: { chat: { id: 12345 } } },
+    callback_query: { id: 'cb9', data: 'q1:1', from: { id: 777 }, message: { chat: { id: 12345 } } },
   });
   const post = (headers: Record<string, string>, env: object = ENV) =>
     app.request('/webhook/telegram', { method: 'POST', headers, body: tap }, env);
@@ -220,5 +229,79 @@ describe('POST /webhook/telegram — origin check', () => {
 
     expect(res.status).toBe(200);
     expect(mockKV.put).toHaveBeenCalled();
+  });
+});
+
+describe('POST /webhook/telegram — who may answer', () => {
+  const send = (update: object, env: object = ENV) =>
+    app.request('/webhook/telegram', { method: 'POST', headers: WEBHOOK_HEADERS, body: JSON.stringify(update) }, env);
+  const tap = (userId: number | undefined, chatId: number, data = 'q1:1') => ({
+    callback_query: { id: 'cb', data, ...(userId === undefined ? {} : { from: { id: userId } }), message: { chat: { id: chatId } } },
+  });
+  const text = (userId: number, chatId: number) => ({
+    message: { from: { id: userId }, chat: { id: chatId }, text: 'my answer' },
+  });
+  const pendingStore = (key: string) =>
+    Promise.resolve(key === 'pending:12345' ? 'q1' : key === 'q:q1' ? storedQuestion : null);
+  const untouched = () => {
+    expect(mockKV.put).not.toHaveBeenCalled();
+    expect(mockKV.delete).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  };
+
+  beforeEach(() => {
+    mockKV.get.mockResolvedValue(storedQuestion);
+  });
+
+  it('ignores a tap from a user who is not allow-listed, in the right chat', async () => {
+    const res = await send(tap(999, 12345));
+    expect(res.status).toBe(200);
+    untouched();
+  });
+
+  it('ignores a tap that names no user', async () => {
+    await send(tap(undefined, 12345));
+    untouched();
+  });
+
+  it('ignores an allow-listed user tapping in a chat that is not allow-listed', async () => {
+    await send(tap(777, 55555));
+    untouched();
+  });
+
+  it('ignores a tap in an allow-listed chat the question was not sent to', async () => {
+    await send(tap(777, 444), { ...ENV, ALLOWED_TELEGRAM_CHAT_IDS: '12345, 444' });
+    untouched();
+  });
+
+  it('does not let another user open a free-text answer', async () => {
+    await send(tap(999, 12345, 'q1:freetext'));
+    untouched();
+  });
+
+  it('ignores a free-text reply from another user and keeps the question pending', async () => {
+    mockKV.get.mockImplementation(pendingStore);
+    await send(text(999, 12345));
+    untouched();
+
+    await send(text(777, 12345));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const putCall = mockKV.put.mock.calls.find((c: any) => c[0] === 'q:q1');
+    expect(JSON.parse(putCall![1] as string).answer).toBe('my answer');
+  });
+
+  it('accepts nobody when an allow-list is unset or empty', async () => {
+    const { ALLOWED_TELEGRAM_USER_IDS: _u, ...noUsers } = ENV;
+    await send(tap(777, 12345), noUsers);
+    await send(tap(777, 12345), { ...ENV, ALLOWED_TELEGRAM_CHAT_IDS: '' });
+    untouched();
+  });
+
+  it('accepts each of several allow-listed users', async () => {
+    const res = await send(tap(888, 12345), { ...ENV, ALLOWED_TELEGRAM_USER_IDS: '777,888' });
+    expect(res.status).toBe(200);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const putCall = mockKV.put.mock.calls.find((c: any) => c[0] === 'q:q1');
+    expect(JSON.parse(putCall![1] as string).answer).toBe('Blue');
   });
 });

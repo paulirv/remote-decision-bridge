@@ -37,6 +37,15 @@ Secrets (set with `wrangler secret put <NAME>` from `worker/`):
 - `TELEGRAM_BOT_TOKEN`
 - `BRIDGE_SECRET`: shared with the MCP server
 - `WEBHOOK_SECRET` (required): the `secret_token` given to Telegram's `setWebhook`. Without it the webhook refuses every update with 503.
+- `ALLOWED_TELEGRAM_USER_IDS` and `ALLOWED_TELEGRAM_CHAT_IDS` (required to take answers): who may answer, and from which chats, as comma-separated Telegram ids. An answer is taken only from a listed user, in a listed chat, and only if the question was sent to that chat. A tap or reply from anyone else is ignored. With either list unset or empty, no answer is accepted. In a one-on-one chat with the bot, the chat id and the user id are the same number:
+
+  ```bash
+  cd worker
+  printf '%s' '<user id>[,<user id>…]' | npx wrangler secret put ALLOWED_TELEGRAM_USER_IDS
+  printf '%s' '<chat id>[,<chat id>…]' | npx wrangler secret put ALLOWED_TELEGRAM_CHAT_IDS
+  ```
+
+  Every chat named in `TELEGRAM_RECIPIENTS` whose members should be able to answer must also be in `ALLOWED_TELEGRAM_CHAT_IDS`.
 - `TELEGRAM_RECIPIENTS` (optional): the recipient allow-list, a JSON object mapping each recipient id to its chat id:
 
   ```bash
