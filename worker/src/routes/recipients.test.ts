@@ -19,6 +19,7 @@ const ENV = {
   TELEGRAM_CHAT_ID: '12345',
   TELEGRAM_RECIPIENTS: JSON.stringify({ paul: '12345', ops: '-100777', pager: 555 }),
   BRIDGE_SECRET: 'test-secret',
+  WEBHOOK_SECRET: 'hook-secret',
 };
 
 const AUTH_HEADERS = {
@@ -184,7 +185,7 @@ describe('answers across recipients', () => {
       '/webhook/telegram',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': 'hook-secret' },
         body: JSON.stringify({
           callback_query: { id: 'cb', data: `${questionId}:${option}`, message: { chat: { id: Number(chatId) } } },
         }),

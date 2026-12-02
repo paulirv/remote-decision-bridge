@@ -12,6 +12,12 @@ const ENV = {
   TELEGRAM_BOT_TOKEN: 'test-token',
   TELEGRAM_CHAT_ID: '12345',
   BRIDGE_SECRET: 'test-secret',
+  WEBHOOK_SECRET: 'hook-secret',
+};
+
+const WEBHOOK_HEADERS = {
+  'Content-Type': 'application/json',
+  'X-Telegram-Bot-Api-Secret-Token': 'hook-secret',
 };
 
 beforeEach(() => {
@@ -40,7 +46,7 @@ describe('POST /webhook/telegram — button taps', () => {
       '/webhook/telegram',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: WEBHOOK_HEADERS,
         body: JSON.stringify({
           callback_query: {
             id: 'cb1',
@@ -70,7 +76,7 @@ describe('POST /webhook/telegram — button taps', () => {
       '/webhook/telegram',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: WEBHOOK_HEADERS,
         body: JSON.stringify({
           callback_query: {
             id: 'cb2',
@@ -93,7 +99,7 @@ describe('POST /webhook/telegram — button taps', () => {
       '/webhook/telegram',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: WEBHOOK_HEADERS,
         body: JSON.stringify({
           callback_query: {
             id: 'cb3',
@@ -128,7 +134,7 @@ describe('POST /webhook/telegram — free text replies', () => {
       '/webhook/telegram',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: WEBHOOK_HEADERS,
         body: JSON.stringify({
           message: {
             chat: { id: 12345 },
@@ -158,7 +164,7 @@ describe('POST /webhook/telegram — free text replies', () => {
       '/webhook/telegram',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: WEBHOOK_HEADERS,
         body: JSON.stringify({
           message: {
             chat: { id: 12345 },
@@ -171,5 +177,48 @@ describe('POST /webhook/telegram — free text replies', () => {
 
     expect(res.status).toBe(200);
     expect(mockKV.put).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /webhook/telegram — origin check', () => {
+  const tap = JSON.stringify({
+    callback_query: { id: 'cb9', data: 'q1:1', message: { chat: { id: 12345 } } },
+  });
+  const post = (headers: Record<string, string>, env: object = ENV) =>
+    app.request('/webhook/telegram', { method: 'POST', headers, body: tap }, env);
+
+  beforeEach(() => {
+    mockKV.get.mockResolvedValue(storedQuestion);
+  });
+
+  it('refuses every update when no webhook secret is configured', async () => {
+    const { WEBHOOK_SECRET: _unset, ...noSecret } = ENV;
+    const res = await post({ 'Content-Type': 'application/json' }, noSecret);
+
+    expect(res.status).toBe(503);
+    expect(mockKV.put).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('refuses an update that carries no secret header', async () => {
+    const res = await post({ 'Content-Type': 'application/json' });
+
+    expect(res.status).toBe(403);
+    expect(mockKV.put).not.toHaveBeenCalled();
+  });
+
+  it('refuses a wrong secret, including a prefix and an extension of the right one', async () => {
+    for (const wrong of ['nope', 'hook-secre', 'hook-secret-and-more']) {
+      const res = await post({ ...WEBHOOK_HEADERS, 'X-Telegram-Bot-Api-Secret-Token': wrong });
+      expect(res.status).toBe(403);
+    }
+    expect(mockKV.put).not.toHaveBeenCalled();
+  });
+
+  it('accepts the right secret', async () => {
+    const res = await post(WEBHOOK_HEADERS);
+
+    expect(res.status).toBe(200);
+    expect(mockKV.put).toHaveBeenCalled();
   });
 });

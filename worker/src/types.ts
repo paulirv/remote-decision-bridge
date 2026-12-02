@@ -10,6 +10,11 @@ export interface Env {
    */
   TELEGRAM_RECIPIENTS?: string;
   BRIDGE_SECRET: string;
+  /**
+   * The `secret_token` given to Telegram's setWebhook. Required: the webhook
+   * answers 503 without it. Optional in the type only because a deployment can
+   * be missing it.
+   */
   WEBHOOK_SECRET?: string;
 }
 

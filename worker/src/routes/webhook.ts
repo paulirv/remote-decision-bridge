@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { DeliveredMessage, Env, StoredQuestion } from '../types.js';
+import { secretsMatch } from '../lib/secret.js';
 import { sendAlreadyDecided, sendAnswerConfirmation } from '../lib/telegram.js';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -19,12 +20,15 @@ interface TelegramUpdate {
 
 /** POST /webhook/telegram — Telegram sends button taps and text replies here. */
 app.post('/', async (c) => {
-  // Verify webhook origin if secret is configured (set via Telegram setWebhook secret_token)
-  if (c.env.WEBHOOK_SECRET) {
-    const token = c.req.header('X-Telegram-Bot-Api-Secret-Token');
-    if (token !== c.env.WEBHOOK_SECRET) {
-      return c.json({ error: 'Forbidden' }, 403);
-    }
+  // The webhook is public: the secret Telegram echoes back (setWebhook
+  // secret_token) is the only proof an update came from Telegram. Without one
+  // configured nothing can be verified, so nothing is accepted.
+  if (!c.env.WEBHOOK_SECRET) {
+    return c.json({ error: 'Webhook secret is not configured' }, 503);
+  }
+  const token = c.req.header('X-Telegram-Bot-Api-Secret-Token') ?? '';
+  if (!(await secretsMatch(token, c.env.WEBHOOK_SECRET))) {
+    return c.json({ error: 'Forbidden' }, 403);
   }
 
   const update = await c.req.json<TelegramUpdate>();
