@@ -14,7 +14,7 @@ Every route except the webhook requires `Authorization: Bearer <BRIDGE_SECRET>`.
 | `POST /question` | `{ text, options[], sessionId, project?, timeout?, recipients? }` → `201 { questionId }` |
 | `GET /answer/:id` | `200 { questionId, answer, answeredAt }`, `204` while pending, `404` once expired |
 | `POST /notify` | `{ text, sessionId, project?, severity?, recipients? }` → `200 { ok: true }` |
-| `POST /webhook/telegram` | Telegram updates. Checked against `WEBHOOK_SECRET` when that secret is set. |
+| `POST /webhook/telegram` | Telegram updates. Requires the `X-Telegram-Bot-Api-Secret-Token` header to equal `WEBHOOK_SECRET` (403 otherwise); answers 503 when that secret is not set. |
 
 ### Recipients
 
@@ -36,7 +36,16 @@ Secrets (set with `wrangler secret put <NAME>` from `worker/`):
 
 - `TELEGRAM_BOT_TOKEN`
 - `BRIDGE_SECRET`: shared with the MCP server
-- `WEBHOOK_SECRET` (optional): the `secret_token` given to Telegram's `setWebhook`
+- `WEBHOOK_SECRET` (required): the `secret_token` given to Telegram's `setWebhook`. Without it the webhook refuses every update with 503.
+- `ALLOWED_TELEGRAM_USER_IDS` and `ALLOWED_TELEGRAM_CHAT_IDS` (required to take answers): who may answer, and from which chats, as comma-separated Telegram ids. An answer is taken only from a listed user, in a listed chat, and only if the question was sent to that chat. A tap or reply from anyone else is ignored. With either list unset or empty, no answer is accepted. In a one-on-one chat with the bot, the chat id and the user id are the same number:
+
+  ```bash
+  cd worker
+  printf '%s' '<user id>[,<user id>…]' | npx wrangler secret put ALLOWED_TELEGRAM_USER_IDS
+  printf '%s' '<chat id>[,<chat id>…]' | npx wrangler secret put ALLOWED_TELEGRAM_CHAT_IDS
+  ```
+
+  Every chat named in `TELEGRAM_RECIPIENTS` whose members should be able to answer must also be in `ALLOWED_TELEGRAM_CHAT_IDS`.
 - `TELEGRAM_RECIPIENTS` (optional): the recipient allow-list, a JSON object mapping each recipient id to its chat id:
 
   ```bash

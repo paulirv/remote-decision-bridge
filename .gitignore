@@ -40,6 +40,7 @@ coverage/
 .claude/briefings/
 .claude/commands/finish-work.md
 .claude/commands/journal.md
+.claude/commands/pr.md
 .claude/commands/provision.md
 .claude/commands/rebob.md
 .claude/commands/session-summary.md
